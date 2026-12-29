@@ -54,7 +54,10 @@ jobs:
           fi
           created_at=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
           python3 .github/scripts/test-release-calendar.py
-          python3 .github/scripts/release-calendar.py "$created_at" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          # A versionless manual refresh may have created a newer draft on
+          # the same branch SHA. Never downgrade that draft on an old retry.
+          draft_tags=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft) | .tag_name')
+          python3 .github/scripts/release-calendar.py "$created_at" "$GITHUB_SHA" "$draft_tags" >> "$GITHUB_OUTPUT"
       - if: steps.calendar.outputs.skip == 'false'
         uses: release-drafter/release-drafter@v7
         with:

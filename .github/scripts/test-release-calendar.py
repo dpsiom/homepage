@@ -27,9 +27,9 @@ class ReleaseCalendarTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as repo:
             def git(*args):
                 return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
-            def run(sha, when="2027-01-02T00:00:00Z"):
+            def run(sha, when="2027-01-02T00:00:00Z", drafts=""):
                 return subprocess.check_output(
-                    [sys.executable, SPEC.origin, when, sha], cwd=repo, text=True
+                    [sys.executable, SPEC.origin, when, sha, drafts], cwd=repo, text=True
                 )
             git("init", "-q")
             git("config", "user.name", "Test")
@@ -37,6 +37,9 @@ class ReleaseCalendarTests(unittest.TestCase):
             git("commit", "--allow-empty", "-qm", "first")
             sha = git("rev-parse", "HEAD")
             self.assertEqual(run(sha), "version=20270102.0.0\nskip=false\n")
+            self.assertEqual(run(sha, drafts="v20270103.0.0"), "skip=true\n")
+            self.assertEqual(run(sha, drafts="v20270102.0.2"), "skip=true\n")
+            self.assertEqual(run(sha, drafts="v20270102.0.0"), "version=20270102.0.0\nskip=false\n")
             git("tag", "-a", "v20270102.0.0", "-m", "first")
             self.assertEqual(run(sha, "2027-01-03T00:00:00Z"), "skip=true\n")
             git("commit", "--allow-empty", "-qm", "second")
