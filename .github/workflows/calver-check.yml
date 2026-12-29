@@ -1,0 +1,12 @@
+name: Calendar release checks
+on:
+  pull_request:
+    branches: [dev]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: python3 .github/scripts/test-release-calendar.py

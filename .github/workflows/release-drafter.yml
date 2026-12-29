@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Optional explicit version override (for example: 2.0.0)"
+        description: "Optional explicit version override (calendar version e.g. 20270102.0.0)"
         required: false
         type: string
 
@@ -23,6 +23,10 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+      actions: read
+    concurrency:
+      group: release-drafter
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - if: github.event_name == 'workflow_dispatch' && github.event.inputs.version != ''
@@ -33,9 +37,29 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - if: github.event_name != 'workflow_dispatch' || github.event.inputs.version == ''
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - if: github.event_name != 'workflow_dispatch' || github.event.inputs.version == ''
+        name: Resolve calendar version
+        id: calendar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # A delayed retry must not move the active draft backwards.
+          if [ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          created_at=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          python3 .github/scripts/test-release-calendar.py
+          python3 .github/scripts/release-calendar.py "$created_at" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+      - if: steps.calendar.outputs.skip == 'false'
         uses: release-drafter/release-drafter@v7
         with:
           config-name: release-drafter.yml
+          version: ${{ steps.calendar.outputs.version }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
