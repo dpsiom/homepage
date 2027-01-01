@@ -4,12 +4,12 @@ on:
   push:
     branches:
       - dev
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
   workflow_dispatch:
     inputs:
       version:
-        description: "Optional explicit version override (for example: 2.0.0)"
+        description: "Optional explicit version override (calendar version e.g. 20270102.0.0)"
         required: false
         type: string
 
@@ -23,6 +23,10 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+      actions: read
+    concurrency:
+      group: release-drafter
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - if: github.event_name == 'workflow_dispatch' && github.event.inputs.version != ''
@@ -33,15 +37,39 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - if: github.event_name != 'workflow_dispatch' || github.event.inputs.version == ''
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - if: github.event_name != 'workflow_dispatch' || github.event.inputs.version == ''
+        name: Resolve calendar version
+        id: calendar
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # A delayed retry must not move the active draft backwards.
+          if [ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          created_at=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          python3 .github/scripts/test-release-calendar.py
+          # A versionless manual refresh may have created a newer draft on
+          # the same branch SHA. Never downgrade that draft on an old retry.
+          draft_tags=$(gh api --paginate "/repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft) | .tag_name')
+          python3 .github/scripts/release-calendar.py "$created_at" "$GITHUB_SHA" "$draft_tags" >> "$GITHUB_OUTPUT"
+      - if: steps.calendar.outputs.skip == 'false'
         uses: release-drafter/release-drafter@v7
         with:
           config-name: release-drafter.yml
+          version: ${{ steps.calendar.outputs.version }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   auto_label:
     name: Auto Label PR
-    if: github.event_name == 'pull_request_target'
+    # Same-repository branches are maintained by collaborators with write access.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
       pull-requests: write
@@ -52,3 +80,22 @@ jobs:
           config-name: release-drafter.yml
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  preview_external_labels:
+    name: Preview External PR Labels (manual apply)
+    # Public fork PRs retain their read-only GITHUB_TOKEN. Do not check out
+    # the PR, execute its code, request write permissions, or use a PAT.
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: release-drafter/release-drafter/autolabeler@ebb69bb56f1b0ebd19897745035726b19bef973e
+        with:
+          config-name: release-drafter.yml
+          dry-run: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Explain manual labels
+        run: echo "External fork PR labels are suggestions only; maintainers apply them manually." >> "$GITHUB_STEP_SUMMARY"
